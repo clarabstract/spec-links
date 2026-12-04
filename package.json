@@ -1,6 +1,6 @@
 {
   "name": "spec-links",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Resolves a spec reference to the exact file and line it names, and finds what references a spec item.",
   "type": "module",
   "license": "MIT",

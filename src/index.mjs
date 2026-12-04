@@ -1,6 +1,7 @@
 export { createResolver } from './resolve-reference.mjs';
 export { parseReference, looksLikeReference } from './parse-reference.mjs';
 export { findSpecMarkers } from './find-spec-markers.mjs';
+export { COMMENT_STYLES, findAnnotatedComments } from './find-annotated-comments.mjs';
 export { findDefinitionAt } from './find-definition-at-position.mjs';
 export { listReferenceSites, referenceSiteAt } from './list-reference-sites.mjs';
 export {

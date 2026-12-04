@@ -7,6 +7,7 @@
 //                     [--from <file>[:line[:column]]] [--markers-only]
 //                     [--json]
 // spec-links missing-checkouts [--from <folder>] [--json]
+// spec-links annotations <file>... [--style <name>]... [--json]
 //
 // `resolve` prints the file and line a reference names. `references`
 // prints every place that references it, looking in each --in folder
@@ -15,16 +16,21 @@
 // that every marker there resolves. Without --from a reference is
 // resolved as if written in a file in the current folder.
 // `missing-checkouts` lists the git entries of the location map that
-// have no local checkout. Every command takes --checkouts-root
+// have no local checkout. `annotations` lists each comment holding a
+// @spec marker, with its references and the line it annotates. Every
+// command takes --checkouts-root
 // <folder>, any number of times.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import {
+  COMMENT_STYLES,
   PLAN_FOLDER,
   REQUIREMENTS,
   SPEC_FOLDER,
   checkCoverage,
   createResolver,
+  findAnnotatedComments,
   findReferencesTo,
   findSlices,
   isInside,
@@ -40,6 +46,7 @@ const USAGE = 'usage: spec-links resolve|references <reference> '
   + '       spec-links coverage [--in <folder>]... [--requirements <reference>]... '
   + '[--slices <folder>]... [--component <name>] [--from <file>[:line[:column]]] [--markers-only] [--json]\n'
   + '       spec-links missing-checkouts [--from <folder>] [--json]\n'
+  + '       spec-links annotations <file>... [--style <name>]... [--json]\n'
   + 'Every command takes --checkouts-root <folder>, any number of times.';
 
 function fail(message) {
@@ -83,6 +90,51 @@ if (args[0] === 'missing-checkouts') {
   } else {
     for (const item of missing) {
       console.log([item.name, item.git, item.ref, item.path ?? ''].join('\t').trimEnd());
+    }
+  }
+  process.exit(0);
+}
+
+if (args[0] === 'annotations') {
+  const files = [];
+  const styles = [];
+  let json = false;
+  for (let index = 1; index < args.length; index += 1) {
+    if (args[index] === '--json') {
+      json = true;
+    } else if (args[index] === '--style' && COMMENT_STYLES.includes(args[index + 1])) {
+      styles.push(args[index + 1]);
+      index += 1;
+    } else if (args[index].startsWith('--')) {
+      fail(`usage: spec-links annotations <file>... [--style ${COMMENT_STYLES.join('|')}]... [--json]`);
+    } else {
+      files.push(args[index]);
+    }
+  }
+  if (!files.length) fail('annotations needs at least one file');
+  const listed = [];
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+    } catch (error) {
+      fail(`can't read ${file}: ${error.message}`);
+    }
+    for (const comment of findAnnotatedComments(text, styles.length ? { styles } : {})) {
+      listed.push({ file, ...comment });
+    }
+  }
+  if (json) {
+    console.log(JSON.stringify(listed, null, 2));
+  } else {
+    for (const comment of listed) {
+      const subject = comment.subject
+        ? `${comment.subject.line}  ${comment.subject.text.trim()}`
+        : `${comment.line}  (annotates nothing)`;
+      console.log(`${comment.file}:${subject}`);
+      for (const reference of comment.references) {
+        console.log(`  ${reference.argument ? `${reference.argument}: ` : ''}${reference.text}`);
+      }
     }
   }
   process.exit(0);

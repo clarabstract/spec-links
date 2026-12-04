@@ -221,6 +221,25 @@ The package can't tell which YAML fields hold references, so a
 `value` only when it resolves, and leaves out a file naming itself,
 as `entity: booking` does in `entities/booking.yaml`.
 
+### What a comment annotates
+
+`findAnnotatedComments(text, options)` returns each comment holding a
+`@spec(...)` marker, with its references and its `subject`, the line
+it annotates: the code before a comment that ends a line, or else the
+first line after it that is neither blank nor a comment. Consecutive
+whole-line `//` or `#` comments count as one. It knows what comments
+look like, not any language, so a tool that knows the language maps
+the subject line to a declaration. `options.styles` picks from
+`block` (`/* */`), `line-slash` (`//`), `line-hash` (`#`) and `html`
+(`<!-- -->`); the default leaves out `line-hash`, which starts a
+heading in Markdown. Each reference also carries `argument`, the name
+it's listed under in the marker, such as `partly` in
+`@spec(partly: "...")`, or null for a bare path.
+
+The command `annotations` prints the same for files, as
+`file:line  subject` with the references indented under it, or as
+JSON with `--json`.
+
 ### What is defined at a position
 
 `findDefinitionAt(resolver, file, text, offset)` is the other
@@ -245,6 +264,7 @@ spec-links coverage [--in <folder>]... [--requirements <reference>]...
                     [--slices <folder>]... [--component <name>]
                     [--from <file>[:line[:column]]] [--markers-only] [--json]
 spec-links missing-checkouts [--from <folder>] [--json]
+spec-links annotations <file>... [--style <name>]... [--json]
 ```
 
 `resolve` prints `file:line`. `references` prints each reference as
