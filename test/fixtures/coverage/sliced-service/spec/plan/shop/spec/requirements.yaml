@@ -1,0 +1,4 @@
+order:
+  place: An order can be placed.
+  cancel: An order can be cancelled until it ships.
+  refund: A cancelled order is refunded.

@@ -2,62 +2,202 @@
 // spec-links resolve <reference> [--from <file>[:line[:column]]]
 // spec-links references <reference> [--from <file>[:line[:column]]]
 //                                   [--in <folder>]...
+// spec-links coverage [--in <folder>]... [--requirements <reference>]...
+//                     [--slices <folder>]... [--component <name>]
+//                     [--from <file>[:line[:column]]] [--markers-only]
+//                     [--json]
 //
 // `resolve` prints the file and line a reference names. `references`
 // prints every place that references it, looking in each --in folder
-// (default: the current folder). Without --from the reference is
+// (default: the current folder). `coverage` checks that every
+// requirement is referenced by a @spec marker in the --in folders and
+// that every marker there resolves. Without --from a reference is
 // resolved as if written in a file in the current folder.
 
 import path from 'node:path';
 import {
+  PLAN_FOLDER,
+  REQUIREMENTS,
+  SPEC_FOLDER,
+  checkCoverage,
   createResolver,
   findReferencesTo,
+  findSlices,
+  isInside,
   listFilesToScan,
+  listRequirementsUnder,
+  readComponentRequirements,
+  referenceText,
 } from '../src/index.mjs';
+
+const USAGE = 'usage: spec-links resolve|references <reference> '
+  + '[--from <file>[:line[:column]]] [--in <folder>]...\n'
+  + '       spec-links coverage [--in <folder>]... [--requirements <reference>]... '
+  + '[--slices <folder>]... [--component <name>] [--from <file>[:line[:column]]] [--markers-only] [--json]';
 
 function fail(message) {
   console.error(`spec-links: ${message}`);
   process.exit(2);
 }
 
-const [command, reference, ...rest] = process.argv.slice(2);
-if (!['resolve', 'references'].includes(command) || !reference) {
-  fail('usage: spec-links resolve|references <reference> '
-    + '[--from <file>[:line[:column]]] [--in <folder>]...');
-}
+const [command, ...afterCommand] = process.argv.slice(2);
+if (!['resolve', 'references', 'coverage'].includes(command)) fail(USAGE);
+const reference = command === 'coverage' ? null : afterCommand[0];
+if (command !== 'coverage' && (!reference || reference.startsWith('--'))) fail(USAGE);
+const rest = command === 'coverage' ? afterCommand : afterCommand.slice(1);
 
 let from = { file: path.join(process.cwd(), 'unnamed') };
 const folders = [];
-for (let index = 0; index < rest.length; index += 2) {
+const requirementSources = [];
+const sliceFolders = [];
+let component = null;
+let json = false;
+let markersOnly = false;
+const allowed = command === 'coverage'
+  ? ['--from', '--in', '--requirements', '--slices', '--component', '--json', '--markers-only']
+  : ['--from', '--in'];
+for (let index = 0; index < rest.length; index += 1) {
+  const option = rest[index];
+  if (!allowed.includes(option)) fail(`unknown option ${option}`);
+  if (option === '--json' || option === '--markers-only') {
+    if (option === '--json') json = true;
+    else markersOnly = true;
+    continue;
+  }
   const value = rest[index + 1];
-  if (value === undefined) fail(`${rest[index]} needs a value`);
-  if (rest[index] === '--from') {
+  if (value === undefined) fail(`${option} needs a value`);
+  index += 1;
+  if (option === '--from') {
     const [, file, line, column] = value.match(/^(.+?)(?::(\d+)(?::(\d+))?)?$/);
     from = { file: path.resolve(file) };
     if (line) from.line = Number(line);
     if (column) from.column = Number(column);
-  } else if (rest[index] === '--in') {
+  } else if (option === '--in') {
     folders.push(path.resolve(value));
-  } else {
-    fail(`unknown option ${rest[index]}`);
+  } else if (option === '--requirements') {
+    requirementSources.push(value);
+  } else if (option === '--slices') {
+    sliceFolders.push(path.resolve(value));
+  } else if (option === '--component') {
+    component = value;
   }
 }
+if (!folders.length) folders.push(process.cwd());
 
 const place = (found) => (found.line ? `${found.file}:${found.line}` : found.file);
-
 const resolver = createResolver();
-const target = resolver.resolve(reference, from);
-if (!target.ok) {
-  const where = target.at ? ` (${place(target.at)})` : '';
-  console.error(`${reference}: ${target.message}${where}`);
-  process.exit(1);
+
+if (command !== 'coverage') {
+  const target = resolver.resolve(reference, from);
+  if (!target.ok) {
+    const where = target.at ? ` (${place(target.at)})` : '';
+    console.error(`${reference}: ${target.message}${where}`);
+    process.exit(1);
+  }
+  if (command === 'resolve') {
+    console.log(place(target));
+  } else {
+    for (const found of findReferencesTo(resolver, target, folders.flatMap(listFilesToScan))) {
+      console.log(`${place(found)}:${found.column}  ${found.text}`);
+    }
+  }
+  process.exit(0);
 }
 
-if (command === 'resolve') {
-  console.log(place(target));
-} else {
-  const files = (folders.length ? folders : [process.cwd()]).flatMap(listFilesToScan);
-  for (const found of findReferencesTo(resolver, target, files)) {
-    console.log(`${place(found)}:${found.column}  ${found.text}`);
+// Coverage. The requirements are each --requirements reference, or
+// else every slice in spec/plan/ of each --in folder (or each --slices
+// folder). With --component, only what that component lists in each
+// source's solution spec.
+const problems = [];
+const sources = [];
+for (const text of requirementSources) {
+  const target = resolver.resolve(text, from);
+  if (!target.ok) {
+    const where = target.at ? ` (${place(target.at)})` : '';
+    problems.push(`${text}: ${target.message}${where}`);
+  } else {
+    sources.push({ label: text, target });
   }
 }
+if (!requirementSources.length) {
+  const planDirs = sliceFolders.length
+    ? sliceFolders
+    : folders.map((folder) => path.join(folder, SPEC_FOLDER, PLAN_FOLDER));
+  for (const slice of planDirs.flatMap((dir) => findSlices(dir))) {
+    const target = resolver.resolve(REQUIREMENTS, {
+      file: path.join(slice.root, SPEC_FOLDER, 'unnamed'),
+    });
+    if (!target.ok) {
+      problems.push(`${slice.root}: ${target.message}`);
+    } else {
+      sources.push({ label: slice.root, target: { ...target, name: slice.name } });
+    }
+  }
+  if (!sources.length && !problems.length) {
+    fail(`no requirements to check: no slices in ${planDirs.join(', ')} and no --requirements`);
+  }
+}
+
+const requirements = [];
+const seen = new Set();
+const add = (found) => {
+  for (const requirement of found) {
+    const key = `${requirement.root}\0${requirement.path?.join('.') ?? `${requirement.file}:${requirement.line}`}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    requirements.push(requirement);
+  }
+};
+for (const { target } of sources) {
+  if (!component) {
+    add(listRequirementsUnder(resolver, target));
+    continue;
+  }
+  const listed = readComponentRequirements(resolver, target.root, component);
+  if (listed.problem) problems.push(listed.problem);
+  for (const entry of listed.entries) {
+    if (!entry.result.ok) {
+      problems.push(`${place(entry)}: ${entry.text}: ${entry.result.message}`);
+      continue;
+    }
+    add(listRequirementsUnder(resolver, { ...entry.result, name: target.name }));
+  }
+}
+
+// The requirements' own spec folders list them by reference, as a
+// component's `requirements` does, so they never count as covering.
+const sourceSpecs = sources.map(({ target }) => path.join(target.root, SPEC_FOLDER));
+const files = folders.flatMap(listFilesToScan)
+  .filter((file) => !sourceSpecs.some((spec) => isInside(file, spec)));
+const result = checkCoverage(resolver, requirements, files, {
+  kinds: markersOnly ? ['marker'] : undefined,
+});
+const label = (requirement) => referenceText(requirement.name, requirement.path ?? []);
+
+if (json) {
+  const out = (requirement) => ({
+    reference: label(requirement),
+    file: requirement.file,
+    line: requirement.line,
+    references: requirement.references,
+  });
+  console.log(JSON.stringify({
+    requirements: result.requirements.map(out),
+    uncovered: result.uncovered.map(out),
+    dangling: result.dangling,
+    problems,
+    markers: result.markers,
+  }, null, 2));
+} else {
+  for (const problem of problems) console.log(`problem    ${problem}`);
+  for (const requirement of result.uncovered) {
+    console.log(`uncovered  ${label(requirement)}  ${place(requirement)}`);
+  }
+  for (const marker of result.dangling) {
+    console.log(`dangling   ${marker.file}:${marker.line}:${marker.column}  ${marker.text}  (${marker.message})`);
+  }
+  const covered = result.requirements.length - result.uncovered.length;
+  console.log(`${result.requirements.length} requirements, ${covered} covered; `
+    + `${result.markers} markers, ${result.dangling.length} dangling`);
+}
+process.exit(problems.length || result.uncovered.length || result.dangling.length ? 1 : 0);

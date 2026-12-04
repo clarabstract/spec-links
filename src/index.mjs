@@ -30,3 +30,12 @@ export {
   samePath,
 } from './spec-folder.mjs';
 export { offsetAt, positionAt } from './text-positions.mjs';
+export {
+  PLAN_FOLDER,
+  REQUIREMENTS,
+  checkCoverage,
+  findSlices,
+  listRequirementsUnder,
+  readComponentRequirements,
+  referenceText,
+} from './check-coverage.mjs';

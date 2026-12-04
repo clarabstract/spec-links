@@ -1,0 +1,8 @@
+solution: shop
+components:
+  sliced-service:
+    kind: service
+    requirements:
+      - requirements.order.place
+      - requirements.order.cancel
+      - requirements.order.refund

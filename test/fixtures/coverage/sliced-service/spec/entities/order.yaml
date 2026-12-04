@@ -1,0 +1,5 @@
+entity: order
+rules:
+  cancellable:
+    rule: An order that hasn't shipped can be cancelled.
+    serves: [shop:requirements.order.cancel]
