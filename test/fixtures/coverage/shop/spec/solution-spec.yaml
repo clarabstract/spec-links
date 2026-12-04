@@ -1,0 +1,15 @@
+solution: shop
+components:
+  orders-service:
+    kind: service
+    requirements:
+      - requirements.order.place
+      - requirements.order.cancel
+  mailer:
+    kind: script
+    requirements:
+      - requirements.notify.receipt
+  storefront:
+    kind: service
+    requirements:
+      - requirements.order.missing

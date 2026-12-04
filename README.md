@@ -1,7 +1,8 @@
 # spec-links
 
-Resolves a spec reference to the exact file and line it names, and
-finds what references a spec item.
+Resolves a spec reference to the exact file and line it names,
+finds what references a spec item, and checks that a codebase
+references every requirement it serves.
 
 A package keeps its spec in a `spec/` folder. A reference such as
 `entities.booking.rules.no-overlap` names one thing in it. This
@@ -240,6 +241,9 @@ resolver reads for that file.
 ```
 spec-links resolve <reference> [--from <file>[:line[:column]]]
 spec-links references <reference> [--from <file>[:line[:column]]] [--in <folder>]...
+spec-links coverage [--in <folder>]... [--requirements <reference>]...
+                    [--slices <folder>]... [--component <name>]
+                    [--from <file>[:line[:column]]] [--markers-only] [--json]
 spec-links missing-checkouts [--from <folder>] [--json]
 ```
 
@@ -248,6 +252,58 @@ spec-links missing-checkouts [--from <folder>] [--json]
 current folder. Without `--from` the reference is resolved as if
 written in a file in the current folder. The exit code is 1 when the
 reference doesn't resolve and 2 when the command line is wrong.
+
+### Coverage
+
+`coverage` checks a codebase against its requirements: every
+requirement is referenced at least once in the `--in` folders, and
+every `@spec(...)` marker there resolves. It prints a line for each
+requirement nothing references and each marker that doesn't resolve,
+then a count, and exits 1 when there is either:
+
+```
+uncovered  room-booking:requirements.view.free-rooms  .../spec/plan/room-booking/spec/requirements.yaml:37
+dangling   .../src/rooms.js:12:10  room-booking:requirements.view.free  (requirements.view has no key "free")
+11 requirements, 10 covered; 36 markers, 1 dangling
+```
+
+The requirements come from one of two places.
+
+- **Slices**, by default. A package that serves a solution keeps a
+  copy of its part of the plan in `spec/plan/<solution>/`, with the
+  statements in `spec/requirements.yaml`, keyed by group and then
+  name. Every slice in `spec/plan/` of each `--in` folder is read, or
+  in each `--slices` folder instead. A slice holds only the
+  requirements on its component, so all of them are checked.
+- **`--requirements <reference>`**, any number of times: a reference
+  to a folder, a file or a key, such as `room-booking:requirements`
+  for a solution laid out by the solution planner, one
+  `.feature` file per requirement. Each file under a folder is a
+  requirement, if a reader is registered for its extension, so notes
+  such as `AGENTS.md` aren't. In a file, each key with nothing under it
+  is one.
+
+`--component <name>` narrows that to what the component lists under
+`components.<name>.requirements` in each source's
+`spec/solution-spec.yaml`. An entry there that doesn't resolve is
+reported as a problem.
+
+A reference covers a requirement when it names the requirement or
+something inside it. A marker always counts, and so does a YAML value
+or brace, or a GraphQL directive argument, that resolves, such as
+`serves: [room-booking:requirements.view.day-plan]` in an entity spec.
+`--markers-only` counts markers alone. Files in a requirement source's
+own `spec/` folder never count, since the solution spec there lists
+every requirement by reference. Only markers are reported as dangling:
+any other value is a reference only when it resolves.
+
+`--json` prints `{ requirements, uncovered, dangling, problems,
+markers }`, each requirement with the `references` that cover it.
+
+The same check is available as functions: `listRequirementsUnder`,
+`findSlices`, `readComponentRequirements` and `checkCoverage`.
+
+### Missing checkouts
 
 `missing-checkouts` prints each git reference without a checkout as
 `name`, `git`, `ref` and `path`, separated by tabs, or the whole list
