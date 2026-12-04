@@ -28,6 +28,10 @@ const problem = (code, message, at = null) => ({ ok: false, code, message, at })
  *   asked for a name the location map doesn't have. Defaults to Node's
  *   package resolution.
  * - `nameDeclarations`: where a root declares its name.
+ * - `checkoutsRoot`: a folder, or a list of them, holding checkouts
+ *   of the repositories that git entries in the location map name.
+ *   Looked in before the local map's `checkouts-root` and the
+ *   `SPEC_LINKS_CHECKOUTS_ROOT` environment variable.
  */
 export function createResolver(options = {}) {
   const readText = options.readText ?? readFileText;
@@ -35,6 +39,7 @@ export function createResolver(options = {}) {
   const locating = {
     packageLocators: options.packageLocators ?? [locateNodePackage],
     nameDeclarations: options.nameDeclarations,
+    checkoutsRoot: options.checkoutsRoot,
   };
   const parsed = new Map();
 
