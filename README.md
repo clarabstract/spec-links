@@ -78,12 +78,25 @@ A file named `<name>.draft.<extension>` is read in place of
 A name before a colon is looked up in two steps.
 
 1. `spec-locations.yaml`, the nearest one at or above the referencing
-   package. It maps names to folders, relative to itself:
+   package. It maps each name to where that package is, in one of two
+   forms:
 
    ```yaml
+   # A folder, relative to this file.
    room-booking: ../room-booking
-   contact-formats: ../contact-formats
+
+   # A git reference: the repository, a tag or commit, and optionally
+   # the folder inside the repository the package is in.
+   contact-formats:
+     git: https://github.com/acme/shared-specs
+     ref: v1.2.0
+     path: packages/contact-formats
    ```
+
+   A folder only works where everyone keeps their checkouts in the
+   same place. A git reference works on any computer, so it is the
+   form to commit. `ref` is required; `path` can't leave the
+   repository.
 
 2. Installed Node packages, as `require` would find them from the
    referencing package.
@@ -93,6 +106,49 @@ target declares, which is `name` in its `package.json` or `solution`
 in its `spec/solution-spec.yaml`; a mismatch is an error, and so is a
 name found by neither step. A package can reference itself by its own
 name.
+
+### Where the checkouts are
+
+A git reference names a repository, not a folder, so each computer
+says where it keeps its checkouts. The checkout of a repository is
+found in this order:
+
+1. `spec-locations.local.yaml`, beside `spec-locations.yaml`. It is
+   for one computer only, so add it to `.gitignore`:
+
+   ```yaml
+   checkouts:
+     github.com/acme/shared-specs: ../shared-specs
+     https://github.com/acme/room-booking.git: ~/work/room-booking
+   ```
+
+   A repository can be written as any of its URLs:
+   `git@github.com:acme/app.git`, `https://github.com/acme/app` and
+   `github.com/acme/app` are the same. Paths are relative to the file,
+   and `~` is the home folder.
+
+2. A folder named after the repository, such as `shared-specs`, in a
+   checkouts root. A checkouts root can be set, all at once, as:
+   - the `checkoutsRoot` option of `createResolver`, or
+     `--checkouts-root` on the command line;
+   - `checkouts-root` in `spec-locations.local.yaml`, a folder or a
+     list of them;
+   - the `SPEC_LINKS_CHECKOUTS_ROOT` environment variable, folders
+     separated as in `PATH`.
+
+   They are looked in in that order, and the first folder that exists
+   is used.
+
+3. Otherwise the reference fails with `checkout-missing`, naming the
+   repository and ref to clone.
+
+spec-links only reads checkouts. It doesn't clone a repository or
+check which commit a checkout is at; setting up checkouts is left to
+the caller. `listMissingCheckouts(fromDir, { checkoutsRoot })` lists
+the git references in the nearest map that have no checkout, as
+`{ file, missing }`, each `{ name, git, ref, path, line, tried }`,
+where `tried` is every folder looked in. It returns null when there
+is no map.
 
 ## Install
 
@@ -130,7 +186,7 @@ top of the file. A reference that doesn't resolve returns
 `{ ok: false, code, message, at }`, where `code` is one of
 `malformed`, `no-spec-folder`, `not-found`, `no-such-key`,
 `ambiguous`, `unreadable`, `unknown-name`, `name-mismatch`,
-`location-missing`. The message names things by their spec path.
+`location-missing`, `location-invalid`, `checkout-missing`. The message names things by their spec path.
 `at` is `{ file, line }` for the place the resolving stopped, such as
 the mapping that lacks the key, or null when there is no such place.
 
@@ -146,6 +202,7 @@ equal, however each was written.
 | `fileReaders` | how each file extension is read into keys |
 | `packageLocators` | how a name is found when the location map doesn't list it; Node by default |
 | `nameDeclarations` | where a package or solution declares its name |
+| `checkoutsRoot` | a folder, or a list, holding checkouts of the repositories git references name |
 
 ### Where references are written
 
@@ -183,6 +240,7 @@ resolver reads for that file.
 ```
 spec-links resolve <reference> [--from <file>[:line[:column]]]
 spec-links references <reference> [--from <file>[:line[:column]]] [--in <folder>]...
+spec-links missing-checkouts [--from <folder>] [--json]
 ```
 
 `resolve` prints `file:line`. `references` prints each reference as
@@ -190,6 +248,11 @@ spec-links references <reference> [--from <file>[:line[:column]]] [--in <folder>
 current folder. Without `--from` the reference is resolved as if
 written in a file in the current folder. The exit code is 1 when the
 reference doesn't resolve and 2 when the command line is wrong.
+
+`missing-checkouts` prints each git reference without a checkout as
+`name`, `git`, `ref` and `path`, separated by tabs, or the whole list
+as JSON with `--json`. It exits 0 either way. Every command takes
+`--checkouts-root <folder>`, any number of times.
 
 ## Limits
 
