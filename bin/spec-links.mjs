@@ -6,6 +6,7 @@
 //                     [--slices <folder>]... [--component <name>]
 //                     [--from <file>[:line[:column]]] [--markers-only]
 //                     [--json]
+// spec-links missing-checkouts [--from <folder>] [--json]
 //
 // `resolve` prints the file and line a reference names. `references`
 // prints every place that references it, looking in each --in folder
@@ -13,6 +14,9 @@
 // requirement is referenced by a @spec marker in the --in folders and
 // that every marker there resolves. Without --from a reference is
 // resolved as if written in a file in the current folder.
+// `missing-checkouts` lists the git entries of the location map that
+// have no local checkout. Every command takes --checkouts-root
+// <folder>, any number of times.
 
 import path from 'node:path';
 import {
@@ -25,6 +29,7 @@ import {
   findSlices,
   isInside,
   listFilesToScan,
+  listMissingCheckouts,
   listRequirementsUnder,
   readComponentRequirements,
   referenceText,
@@ -33,14 +38,57 @@ import {
 const USAGE = 'usage: spec-links resolve|references <reference> '
   + '[--from <file>[:line[:column]]] [--in <folder>]...\n'
   + '       spec-links coverage [--in <folder>]... [--requirements <reference>]... '
-  + '[--slices <folder>]... [--component <name>] [--from <file>[:line[:column]]] [--markers-only] [--json]';
+  + '[--slices <folder>]... [--component <name>] [--from <file>[:line[:column]]] [--markers-only] [--json]\n'
+  + '       spec-links missing-checkouts [--from <folder>] [--json]\n'
+  + 'Every command takes --checkouts-root <folder>, any number of times.';
 
 function fail(message) {
   console.error(`spec-links: ${message}`);
   process.exit(2);
 }
 
-const [command, ...afterCommand] = process.argv.slice(2);
+/** Takes each --checkouts-root out of the arguments. */
+function takeCheckoutsRoots(args) {
+  const roots = [];
+  for (let index = args.indexOf('--checkouts-root'); index !== -1;
+    index = args.indexOf('--checkouts-root')) {
+    if (args[index + 1] === undefined) fail('--checkouts-root needs a value');
+    roots.push(path.resolve(args[index + 1]));
+    args.splice(index, 2);
+  }
+  return roots;
+}
+
+const args = process.argv.slice(2);
+const checkoutsRoot = takeCheckoutsRoots(args);
+
+if (args[0] === 'missing-checkouts') {
+  let fromDir = process.cwd();
+  let json = false;
+  for (let index = 1; index < args.length; index += 1) {
+    if (args[index] === '--json') {
+      json = true;
+    } else if (args[index] === '--from' && args[index + 1] !== undefined) {
+      fromDir = path.resolve(args[index + 1]);
+      index += 1;
+    } else {
+      fail(`usage: spec-links missing-checkouts [--from <folder>] [--json] `
+        + '[--checkouts-root <folder>]...');
+    }
+  }
+  const listed = listMissingCheckouts(fromDir, { checkoutsRoot });
+  const missing = listed?.missing ?? [];
+  if (json) {
+    console.log(JSON.stringify({ file: listed?.file ?? null, missing }, null, 2));
+  } else {
+    for (const item of missing) {
+      console.log([item.name, item.git, item.ref, item.path ?? ''].join('\t').trimEnd());
+    }
+  }
+  process.exit(0);
+}
+
+const [command, ...afterCommand] = args;
 if (!['resolve', 'references', 'coverage'].includes(command)) fail(USAGE);
 const reference = command === 'coverage' ? null : afterCommand[0];
 if (command !== 'coverage' && (!reference || reference.startsWith('--'))) fail(USAGE);
@@ -85,7 +133,7 @@ for (let index = 0; index < rest.length; index += 1) {
 if (!folders.length) folders.push(process.cwd());
 
 const place = (found) => (found.line ? `${found.file}:${found.line}` : found.file);
-const resolver = createResolver();
+const resolver = createResolver({ checkoutsRoot });
 
 if (command !== 'coverage') {
   const target = resolver.resolve(reference, from);

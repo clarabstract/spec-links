@@ -16,10 +16,19 @@ export { locateNodePackage } from './locate-node-package.mjs';
 export {
   LOCATION_MAP,
   defaultNameDeclarations,
+  listMissingCheckouts,
   locateNamedRoot,
   readDeclaredNames,
   readLocationMap,
 } from './locate-named-root.mjs';
+export {
+  CHECKOUTS_ROOT_VARIABLE,
+  LOCAL_LOCATION_MAP,
+  findCheckout,
+  readLocalLocationMap,
+  repositoryFolderName,
+  repositoryKey,
+} from './locate-checkout.mjs';
 export { readFileText, withoutByteOrderMark } from './read-file-text.mjs';
 export {
   SPEC_FOLDER,

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LineCounter, isMap, isScalar, parseDocument } from 'yaml';
+import { findCheckout } from './locate-checkout.mjs';
 import { readFileText } from './read-file-text.mjs';
 import { SPEC_FOLDER } from './spec-folder.mjs';
 
@@ -40,11 +41,41 @@ export function readDeclaredNames(root, declarations = defaultNameDeclarations) 
   return names;
 }
 
+/** Reads one entry of a location map, relative to the map's folder. */
+function readLocationEntry(value, dir, line) {
+  if (isScalar(value)) {
+    if (typeof value.value !== 'string') return null;
+    return { dir: path.resolve(dir, value.value), line };
+  }
+  if (!isMap(value)) return null;
+  const field = (key) => {
+    const item = value.get(key, true);
+    return isScalar(item) && item.value !== null ? String(item.value) : null;
+  };
+  const git = field('git');
+  const ref = field('ref');
+  const subpath = field('path');
+  if (!git || !ref) {
+    return {
+      line,
+      problem: `needs ${[!git && '"git"', !ref && '"ref"'].filter(Boolean).join(' and ')}`
+        + ': an entry is a folder, or a mapping of git, ref and an optional path',
+    };
+  }
+  if (subpath && (path.isAbsolute(subpath) || subpath.split(/[\\/]/).includes('..'))) {
+    return { line, problem: `has path "${subpath}", which isn't inside the repository` };
+  }
+  return { git, ref, subpath, line };
+}
+
 /**
- * Reads the nearest location map at or above a folder: a flat YAML map
- * of name to a path relative to the map. Returns
- * `{ file, locations }`, each location `{ dir, line }`, or null when
- * there is no map.
+ * Reads the nearest location map at or above a folder. Each entry is
+ * a folder relative to the map, or a git reference: `git` (the
+ * repository URL), `ref` (a tag or commit) and an optional `path`
+ * inside the repository. Returns `{ file, locations }`, or null when
+ * there is no map. A location is `{ dir, line }` for a folder,
+ * `{ git, ref, subpath, line }` for a git reference, or
+ * `{ problem, line }` for an entry that is neither.
  */
 export function readLocationMap(fromDir) {
   for (let dir = path.resolve(fromDir); ; dir = path.dirname(dir)) {
@@ -55,18 +86,46 @@ export function readLocationMap(fromDir) {
       const locations = new Map();
       if (isMap(doc.contents)) {
         for (const pair of doc.contents.items) {
-          if (!isScalar(pair.key) || !isScalar(pair.value)) continue;
-          if (typeof pair.value.value !== 'string') continue;
-          locations.set(String(pair.key.value), {
-            dir: path.resolve(dir, pair.value.value),
-            line: lineCounter.linePos(pair.key.range[0]).line,
-          });
+          if (!isScalar(pair.key)) continue;
+          const entry = readLocationEntry(
+            pair.value,
+            dir,
+            lineCounter.linePos(pair.key.range[0]).line,
+          );
+          if (entry) locations.set(String(pair.key.value), entry);
         }
       }
       return { file, locations };
     }
     if (path.dirname(dir) === dir) return null;
   }
+}
+
+/**
+ * Lists the git entries of the nearest location map that have no
+ * local checkout, for a setup step to clone. Each is
+ * `{ name, git, ref, path, line, tried }`, where `path` is the folder
+ * inside the repository or null, and `tried` is every folder looked
+ * in. Returns `{ file, missing }`, or null when there is no map.
+ */
+export function listMissingCheckouts(fromDir, options = {}) {
+  const map = readLocationMap(fromDir);
+  if (!map) return null;
+  const missing = [];
+  for (const [name, entry] of map.locations) {
+    if (!entry.git) continue;
+    const found = findCheckout(name, entry, map, options);
+    if (found.root) continue;
+    missing.push({
+      name,
+      git: entry.git,
+      ref: entry.ref,
+      path: entry.subpath ?? null,
+      line: entry.line,
+      tried: found.tried,
+    });
+  }
+  return { file: map.file, missing };
 }
 
 /**
@@ -87,25 +146,38 @@ export function locateNamedRoot(name, fromDir, options = {}) {
   const mapped = map?.locations.get(name);
   if (mapped) {
     const at = { file: map.file, line: mapped.line };
-    if (!fs.existsSync(mapped.dir)) {
+    if (mapped.problem) {
       return {
-        code: 'location-missing',
-        message: `"${name}" is mapped to ${mapped.dir}, which doesn't exist`,
+        code: 'location-invalid',
+        message: `"${name}" in ${LOCATION_MAP} ${mapped.problem}`,
         at,
       };
     }
-    const declared = readDeclaredNames(mapped.dir, declarations);
+    let dir = mapped.dir;
+    if (mapped.git) {
+      const found = findCheckout(name, mapped, map, options);
+      if (!found.root) return { code: found.code, message: found.message, at: found.at };
+      dir = found.root;
+    }
+    if (!fs.existsSync(dir)) {
+      return {
+        code: 'location-missing',
+        message: `"${name}" is mapped to ${dir}, which doesn't exist`,
+        at,
+      };
+    }
+    const declared = readDeclaredNames(dir, declarations);
     if (!declared.includes(name)) {
       return {
         code: 'name-mismatch',
         message: declared.length
-          ? `"${name}" is mapped to ${mapped.dir}, which calls itself `
+          ? `"${name}" is mapped to ${dir}, which calls itself `
             + `"${declared.join('" and "')}"`
-          : `"${name}" is mapped to ${mapped.dir}, which declares no name`,
+          : `"${name}" is mapped to ${dir}, which declares no name`,
         at,
       };
     }
-    return { root: mapped.dir };
+    return { root: dir };
   }
 
   for (const locate of locators) {
