@@ -91,7 +91,7 @@ test('two spellings of one repository have one key', () => {
     assert.equal(repositoryKey(spelling), 'github.com/acme/app', spelling);
   }
   assert.equal(repositoryKey('https://github.com/Acme/App'), 'github.com/Acme/App');
-  assert.equal(repositoryFolderName('git@github.com:acme/spec-service.git'), 'spec-service');
+  assert.equal(repositoryFolderName('git@github.com:acme/spec-component.git'), 'spec-component');
 });
 
 test('a git entry resolves through the local map, by any spelling of its URL', () => {
