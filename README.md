@@ -230,15 +230,29 @@ first line after it that is neither blank nor a comment. Consecutive
 whole-line `//` or `#` comments count as one. It knows what comments
 look like, not any language, so a tool that knows the language maps
 the subject line to a declaration. `options.styles` picks from
-`block` (`/* */`), `line-slash` (`//`), `line-hash` (`#`) and `html`
-(`<!-- -->`); the default leaves out `line-hash`, which starts a
-heading in Markdown. Each reference also carries `argument`, the name
+`block` (`/* */`), `line-slash` (`//`), `line-hash` (`#`), `line-dash`
+(`--`) and `html` (`<!-- -->`); the default leaves out `line-hash`,
+which starts a heading in Markdown, and `line-dash`, which is an
+operator in many languages. `commentStylesFor(file)` gives the styles
+for a file by its extension: `block` and `line-dash` for `.sql`, the
+default for any other. Each reference also carries `argument`, the name
 it's listed under in the marker, such as `partly` in
 `@spec(partly: "...")`, or null for a bare path.
 
-The command `annotations` prints the same for files, as
+The command `annotations` prints the same for files, and for every
+file in a folder, as
 `file:line  subject` with the references indented under it, or as
-JSON with `--json`.
+JSON with `--json`. It picks the styles by extension unless `--style`
+says otherwise, so a table, column or constraint in a migration is
+annotated like code:
+
+```sql
+-- @spec(entities.booking)
+CREATE TABLE booking (
+  -- @spec(entities.booking.rules.valid-slot)
+  CONSTRAINT booking_valid_slot CHECK (end_at > start_at)
+);
+```
 
 ### What is defined at a position
 
@@ -264,7 +278,7 @@ spec-links coverage [--in <folder>]... [--requirements <reference>]...
                     [--slices <folder>]... [--component <name>]
                     [--from <file>[:line[:column]]] [--markers-only] [--json]
 spec-links missing-checkouts [--from <folder>] [--json]
-spec-links annotations <file>... [--style <name>]... [--json]
+spec-links annotations <file or folder>... [--style <name>]... [--json]
 ```
 
 `resolve` prints `file:line`. `references` prints each reference as

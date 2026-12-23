@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findAnnotatedComments, findSpecMarkers } from '../src/index.mjs';
+import { commentStylesFor, findAnnotatedComments, findSpecMarkers } from '../src/index.mjs';
 
 test('a doc comment annotates the declaration after it', () => {
   const text = [
@@ -70,4 +70,46 @@ test('markers report the argument a quoted reference is listed under', () => {
   assert.deepEqual(found.map((r) => [r.text, r.argument]), [
     ['s:r.a', 'serves'], ['e.x', 'enforces'], ['e.y', 'enforces'],
   ]);
+});
+
+test('in SQL, a dash comment annotates the table, column or constraint after it', () => {
+  const text = [
+    '-- One slot in one room.',
+    '-- @spec(entities.booking)',
+    'CREATE TABLE booking (',
+    "  note text DEFAULT 'a--b', -- @spec(entities.booking.properties.note)",
+    "  path text DEFAULT 'c:\\', -- @spec(entities.booking.properties.path)",
+    "  name text DEFAULT E'it\\'s', -- @spec(entities.booking.properties.name)",
+    '  /* @spec(entities.booking.rules.valid-slot) */',
+    '  CHECK (end_at > start_at)',
+    ');',
+  ].join('\n');
+  const found = findAnnotatedComments(text, { styles: commentStylesFor('db/0001.SQL') });
+  assert.deepEqual(found.map((c) => [c.references[0].text, c.subject.line]), [
+    ['entities.booking', 3],
+    ['entities.booking.properties.note', 4],
+    ['entities.booking.properties.path', 5],
+    ['entities.booking.properties.name', 6],
+    ['entities.booking.rules.valid-slot', 8],
+  ]);
+  assert.equal(found[0].line, 1);
+});
+
+test('SQL strings span lines, dollar quotes hold code, and block comments nest', () => {
+  const styles = commentStylesFor('x.sql');
+  const subjects = (text) => findAnnotatedComments(text, { styles })
+    .map((c) => [c.references[0].text, c.subject?.line]);
+  assert.deepEqual(subjects("COMMENT ON TABLE b IS 'A room\n  -- @spec(a.no) /*\n of a member''s'; -- @spec(a.one)"),
+    [['a.one', 3]]);
+  assert.deepEqual(subjects("a text DEFAULT $$it's$$, -- @spec(a.one)\nb text -- @spec(a.two)"),
+    [['a.one', 1], ['a.two', 2]]);
+  assert.deepEqual(subjects("AS $body$\n  -- it's @spec(a.one)\n  IF x = $1 THEN\n$body$; -- @spec(a.two)"),
+    [['a.one', 3], ['a.two', 4]]);
+  assert.equal(findAnnotatedComments('/* a /* b */ -- @spec(a.one) */ x', { styles })[0].start, 0);
+});
+
+test('dashes start a comment only where they are asked for', () => {
+  assert.deepEqual(findAnnotatedComments('x-- // @spec(a.b)', { styles: commentStylesFor('x.js') })
+    .map((c) => c.subject.text), ['x-- // @spec(a.b)']);
+  assert.deepEqual(findAnnotatedComments('-- @spec(a.b)\ny'), []);
 });

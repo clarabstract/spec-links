@@ -7,7 +7,7 @@
 //                     [--from <file>[:line[:column]]] [--markers-only]
 //                     [--json]
 // spec-links missing-checkouts [--from <folder>] [--json]
-// spec-links annotations <file>... [--style <name>]... [--json]
+// spec-links annotations <file or folder>... [--style <name>]... [--json]
 //
 // `resolve` prints the file and line a reference names. `references`
 // prints every place that references it, looking in each --in folder
@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   COMMENT_STYLES,
+  commentStylesFor,
   PLAN_FOLDER,
   REQUIREMENTS,
   SPEC_FOLDER,
@@ -46,7 +47,7 @@ const USAGE = 'usage: spec-links resolve|references <reference> '
   + '       spec-links coverage [--in <folder>]... [--requirements <reference>]... '
   + '[--slices <folder>]... [--component <name>] [--from <file>[:line[:column]]] [--markers-only] [--json]\n'
   + '       spec-links missing-checkouts [--from <folder>] [--json]\n'
-  + '       spec-links annotations <file>... [--style <name>]... [--json]\n'
+  + '       spec-links annotations <file or folder>... [--style <name>]... [--json]\n'
   + 'Every command takes --checkouts-root <folder>, any number of times.';
 
 function fail(message) {
@@ -106,12 +107,15 @@ if (args[0] === 'annotations') {
       styles.push(args[index + 1]);
       index += 1;
     } else if (args[index].startsWith('--')) {
-      fail(`usage: spec-links annotations <file>... [--style ${COMMENT_STYLES.join('|')}]... [--json]`);
+      fail(`usage: spec-links annotations <file or folder>... [--style ${COMMENT_STYLES.join('|')}]... [--json]`);
     } else {
-      files.push(args[index]);
+      const isFolder = fs.statSync(args[index], { throwIfNoEntry: false })?.isDirectory();
+      files.push(...(isFolder
+        ? listFilesToScan(args[index]).map((file) => path.relative(process.cwd(), file))
+        : [args[index]]));
     }
   }
-  if (!files.length) fail('annotations needs at least one file');
+  if (!files.length) fail('annotations found no file to read');
   const listed = [];
   for (const file of files) {
     let text;
@@ -120,7 +124,7 @@ if (args[0] === 'annotations') {
     } catch (error) {
       fail(`can't read ${file}: ${error.message}`);
     }
-    for (const comment of findAnnotatedComments(text, styles.length ? { styles } : {})) {
+    for (const comment of findAnnotatedComments(text, { styles: styles.length ? styles : commentStylesFor(file) })) {
       listed.push({ file, ...comment });
     }
   }

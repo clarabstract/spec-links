@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { findSpecMarkers } from './find-spec-markers.mjs';
 import { positionAt } from './text-positions.mjs';
 
@@ -10,25 +11,72 @@ import { positionAt } from './text-positions.mjs';
 // - `block`: `/* ... */`, doc comments `/** ... */` included
 // - `line-slash`: `// ...`, consecutive lines forming one comment
 // - `line-hash`: `# ...`, consecutive lines forming one comment
+// - `line-dash`: `-- ...` as in SQL, consecutive lines forming one comment
 // - `html`: `<!-- ... -->`
 //
-// Quoted strings on a line are skipped when looking for `block` and
-// `line-slash` comments, so a URL in a string isn't taken for one.
+// Quoted strings on a line are skipped when looking for `block`,
+// `line-slash` and `line-dash` comments, so a URL in a string isn't
+// taken for one. With `line-dash` the strings are SQL's: a backtick
+// isn't a quote, a backslash escapes only in an `E'...'` string, a
+// string can span lines, and block comments nest. Comments inside a
+// `$$...$$` body count, since that's where a function's code is. A
+// dollar quote inside such a body isn't recognised, so an apostrophe
+// in one can hide a comment later in the same body.
 
-export const COMMENT_STYLES = ['block', 'line-slash', 'line-hash', 'html'];
+export const COMMENT_STYLES = ['block', 'line-slash', 'line-hash', 'line-dash', 'html'];
 const DEFAULT_STYLES = ['block', 'line-slash', 'html'];
+const STYLES_BY_EXTENSION = { '.sql': ['block', 'line-dash'] };
+
+/** The comment styles to look for in a file, going by its extension. */
+export function commentStylesFor(file) {
+  return STYLES_BY_EXTENSION[path.extname(file).toLowerCase()] ?? DEFAULT_STYLES;
+}
+
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_]\w*)?\$/y;
+
+/** The dollar quote that starts at an offset, such as `$$` or `$body$`, or null. */
+function dollarQuoteAt(text, offset) {
+  if (offset > 0 && /\w/.test(text[offset - 1])) return null;
+  DOLLAR_QUOTE.lastIndex = offset;
+  return DOLLAR_QUOTE.exec(text)?.[0] ?? null;
+}
+
+/** Where a block comment ends. In SQL they nest. */
+function blockCommentEnd(text, start, nests) {
+  let depth = 1;
+  for (let i = start + 2; i < text.length; i += 1) {
+    if (text.startsWith('*/', i)) {
+      depth -= 1;
+      if (depth === 0) return i + 2;
+      i += 1;
+    } else if (nests && text.startsWith('/*', i)) {
+      depth += 1;
+      i += 1;
+    }
+  }
+  return text.length;
+}
 
 /** The comments in a text, as { start, end, style }, in order. */
 function findComments(text, styles) {
   const comments = [];
   const want = new Set(styles);
-  const slashes = want.has('block') || want.has('line-slash');
+  const sql = want.has('line-dash');
+  const quotes = sql ? `'"` : want.has('block') || want.has('line-slash') ? `'"\`` : '';
   let quote = null;
+  let escapes = true;
+  let body = null; // the dollar quote we're inside, in SQL
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
+    if (body && text.startsWith(body, i)) {
+      i += body.length - 1;
+      body = null;
+      quote = null;
+      continue;
+    }
     if (quote) {
-      if (char === '\\') i += 1;
-      else if (char === quote || (char === '\n' && quote !== '`')) quote = null;
+      if (escapes && char === '\\') i += 1;
+      else if (char === quote || (char === '\n' && quote !== '`' && !sql)) quote = null;
       continue;
     }
     if (want.has('html') && text.startsWith('<!--', i)) {
@@ -39,15 +87,15 @@ function findComments(text, styles) {
       continue;
     }
     if (want.has('block') && text.startsWith('/*', i)) {
-      const close = text.indexOf('*/', i + 2);
-      const end = close === -1 ? text.length : close + 2;
+      const end = blockCommentEnd(text, i, sql);
       comments.push({ start: i, end, style: 'block' });
       i = end - 1;
       continue;
     }
     const lineStyle = want.has('line-slash') && text.startsWith('//', i)
       ? 'line-slash'
-      : want.has('line-hash') && char === '#' ? 'line-hash' : null;
+      : want.has('line-hash') && char === '#' ? 'line-hash'
+        : sql && text.startsWith('--', i) ? 'line-dash' : null;
     if (lineStyle) {
       const newline = text.indexOf('\n', i);
       const end = newline === -1 ? text.length : newline;
@@ -55,7 +103,15 @@ function findComments(text, styles) {
       i = end - 1;
       continue;
     }
-    if (slashes && (char === '"' || char === "'" || char === '`')) quote = char;
+    if (sql && !body && char === '$') {
+      body = dollarQuoteAt(text, i);
+      if (body) i += body.length - 1;
+      continue;
+    }
+    if (quotes.includes(char)) {
+      quote = char;
+      escapes = !sql || (char === "'" && /(^|\W)e$/i.test(text.slice(Math.max(i - 2, 0), i)));
+    }
   }
   return comments;
 }
@@ -80,7 +136,8 @@ const lineText = (text, offset) =>
  * Line comments on consecutive lines, alone on their lines, are one
  * comment. `options.styles` lists the comment styles to look for;
  * the default leaves out `line-hash`, since `#` starts a heading in
- * Markdown.
+ * Markdown, and `line-dash`, since `--` is an operator in many
+ * languages. `commentStylesFor(file)` gives the styles for a file.
  */
 export function findAnnotatedComments(text, options = {}) {
   const styles = options.styles ?? DEFAULT_STYLES;

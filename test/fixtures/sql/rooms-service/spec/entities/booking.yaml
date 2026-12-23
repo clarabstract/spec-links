@@ -1,0 +1,6 @@
+entity: booking
+identity:
+  same-when: same room and same start
+rules:
+  valid-slot:
+    rule: a booking ends after it starts
